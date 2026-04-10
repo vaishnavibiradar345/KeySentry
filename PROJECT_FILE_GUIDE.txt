@@ -1,0 +1,809 @@
+KeySentry Project File Guide
+============================
+
+Purpose of this guide
+---------------------
+This document explains the purpose of each important file in the KeySentry project in clear and formal language. It is written for a new reader who may not know the codebase, the project design, or even the internal flow of the application.
+
+The goal of this guide is not only to say what each file is called. The goal is to explain why each file exists, what responsibilities it has, what kind of data it handles, and how it interacts with the rest of the project. A new student, teammate, evaluator, or reviewer should be able to read this file and form a strong mental model of the project before reading the source code itself.
+
+
+How to use this guide
+---------------------
+The best way to read this guide is in the same order that the project itself works:
+
+1. Read the documentation and packaging files first.
+2. Read the configuration and controller files next.
+3. Read the telemetry and detector modules after that.
+4. Read the scoring, whitelist, and response modules next.
+5. Read the tests at the end to understand how correctness is checked.
+
+If someone is completely new to the codebase, the most useful reading order is:
+
+README.md -> config.py -> main.py -> telemetry.py -> process_monitor.py -> hook_detector.py -> powershell_detector.py -> network_monitor.py -> risk_engine.py -> whitelist.py -> blocker.py -> logger.py -> tests/
+
+
+High-level picture of the project
+---------------------------------
+KeySentry is a Windows-focused heuristic monitoring tool written in Python. It watches processes and network activity, searches for suspicious behavior associated with user-mode keyloggers and script abuse, assigns weighted risk scores, and then decides whether to log, alert, block, or quarantine the suspicious process.
+
+The project does not depend on one single detection method. Instead, it combines many moderate-strength indicators. This is an important design choice. Real systems often produce noisy signals, so one weak sign by itself should not be enough to trigger a strong response. For this reason, KeySentry uses a layered workflow:
+
+1. Collect process and connection telemetry.
+2. Run multiple detection modules on the same telemetry snapshot.
+3. Merge all findings by process ID.
+4. Score the combined findings.
+5. Check whether the process should still be trusted.
+6. Apply the selected response mode.
+7. Log what happened for later review.
+
+This design makes the project more explainable and more practical than a simple keyword-based detector.
+
+
+Repository and source categories
+--------------------------------
+The project can be understood as five groups of files:
+
+1. Documentation files
+   These explain the project to humans.
+   Examples: README.md, REPORT_MATERIALS.md, PROJECT_FILE_GUIDE.txt
+
+2. Packaging and repository files
+   These help install, distribute, and manage the project.
+   Examples: pyproject.toml, requirements.txt, .gitignore
+
+3. Core runtime files
+   These are used directly when the monitor runs.
+   Examples: main.py, config.py, telemetry.py, logger.py
+
+4. Detection and response files
+   These contain the logic that actually identifies and handles suspicious behavior.
+   Examples: process_monitor.py, hook_detector.py, powershell_detector.py, network_monitor.py, risk_engine.py, whitelist.py, blocker.py, detector_utils.py
+
+5. Test files
+   These verify that critical behaviors still work correctly.
+   Examples: tests/test_main.py, tests/test_whitelist.py, tests/test_blocker.py, tests/test_hook_detector.py, tests/test_process_monitor.py, tests/test_powershell_detector.py
+
+
+1. README.md
+------------
+What this file is:
+README.md is the main public documentation file of the project. It is the first file most people will see on GitHub.
+
+What it contains:
+It explains the project name, project purpose, installation steps, usage examples, configuration variables, testing commands, design notes, and limitations.
+
+Why it matters:
+This file is important because a well-structured project should be understandable even before a user reads the source code. README.md helps the reader answer the most basic questions:
+
+- What does this project do?
+- Why does it exist?
+- How do I install it?
+- How do I run it?
+- What does it detect?
+- What are its limitations?
+
+How it supports the project:
+Although README.md does not affect execution, it affects usability, professionalism, and presentation quality. A good README makes the project easier to evaluate in an academic, internship, or GitHub setting.
+
+
+2. REPORT_MATERIALS.md
+----------------------
+What this file is:
+This file is a report support document.
+
+What it contains:
+It contains ready-to-use report material such as the proposed methodology, tools and technologies used, architecture diagram, flowchart, detailed flow sequence, GitHub description, and suggested conclusion.
+
+Why it matters:
+Many good projects are technically strong but hard to present. This file solves that problem by converting the codebase into polished report language. It saves time during report writing and also helps ensure that the technical explanation stays consistent with the actual implementation.
+
+Who benefits from it:
+Students, interns, project reviewers, and anyone preparing documentation or presentation slides.
+
+
+3. PROJECT_FILE_GUIDE.txt
+-------------------------
+What this file is:
+This file is the detailed onboarding guide for the repository.
+
+What it contains:
+It explains the role of each file, the internal project structure, the relationship between modules, and the overall program flow in simple but formal language.
+
+Why it matters:
+This file is especially useful when another person needs to understand the project quickly without reverse-engineering every source file by hand.
+
+
+4. .gitignore
+-------------
+What this file is:
+.gitignore is a repository management file used by Git.
+
+What it contains:
+It tells Git which generated or environment-specific files should not be added to version control. In this project, those include Python cache files, virtual environment directories, logs, quarantine output, build artifacts, and package metadata folders.
+
+Why it matters:
+Without .gitignore, the repository can easily become cluttered with local machine artifacts. That makes the project harder to review and less portable. A clean repository is an important sign of professional project hygiene.
+
+
+5. pyproject.toml
+-----------------
+What this file is:
+pyproject.toml is the modern packaging configuration file for Python projects.
+
+What it contains:
+It stores package metadata such as:
+
+- project name
+- version
+- description
+- required Python version
+- dependency list
+- command-line entry point
+
+In this project, it also defines that the package can be installed and executed through a command-line entry named keysentry.
+
+Why it matters:
+This file makes the project portable. Instead of saying "this code only works in my virtual environment," the project now has formal package metadata. That means another person can install it using normal Python tooling.
+
+Why it is especially useful here:
+Because this project may be shown on GitHub or shared with evaluators, packaging support makes it look much more complete and easier to reuse.
+
+
+6. requirements.txt
+-------------------
+What this file is:
+requirements.txt is a simple dependency installation file.
+
+What it contains:
+It lists the Python package dependencies needed to run the project. In this project, the key runtime dependency is psutil.
+
+Why it matters:
+It gives users a fast and familiar installation path. Even if they do not want to install the project as a full package, they can still install the required dependency with a single pip command.
+
+Difference between requirements.txt and pyproject.toml:
+requirements.txt is mainly for easy environment setup.
+pyproject.toml is for formal packaging and project metadata.
+Both help portability, but in different ways.
+
+
+7. config.py
+------------
+What this file is:
+config.py is the central configuration file for the entire system.
+
+What it contains:
+This file stores operational constants and helper functions that read configuration from environment variables. It includes:
+
+- project identity values such as PROJECT_NAME and PROJECT_SLUG
+- threshold and timing values such as RISK_THRESHOLD and SCAN_INTERVAL_SECONDS
+- response-mode values such as alert, block, and quarantine
+- log storage settings
+- quarantine settings
+- connection tracking settings
+- script host names
+- Office process names
+- user-writable path segment definitions
+
+Important helper functions:
+- _env_int()
+- _env_float()
+- _env_bool()
+- _env_choice()
+- _cwd_path()
+
+What these helpers do:
+They safely read environment variables and convert them into the correct type while falling back to default values when needed.
+
+Why it matters:
+This file separates policy from implementation. Instead of hardcoding every threshold or folder path directly inside the logic modules, the project keeps those choices in one place. This makes the code easier to maintain and easier to tune.
+
+How it interacts with other files:
+Almost every major module depends on config.py either directly or indirectly. The controller uses it, the response module uses it, the network module uses it, and the logger uses it.
+
+
+8. main.py
+----------
+What this file is:
+main.py is the central controller and entry point of the project.
+
+What it contains:
+This file contains the main program flow. It builds the command-line interface, starts the monitoring loop, calls the detector modules, merges results, decides whether a response is needed, and records the scan summary.
+
+Important functions:
+- _build_argument_parser()
+- _prune_seen_events()
+- _resolve_manual_approval()
+- _should_take_action()
+- _scan_once()
+- main()
+
+What each function does:
+
+_build_argument_parser()
+Creates the command-line interface. It defines options such as one-shot mode, response mode, custom threshold, scan interval, and manual approval behavior.
+
+_prune_seen_events()
+Prevents the in-memory event history from growing forever. It removes old or excess entries.
+
+_resolve_manual_approval()
+Adjusts manual approval behavior based on whether the current runtime is interactive. This avoids hanging on non-interactive runs.
+
+_should_take_action()
+Checks whether a process should be acted on after considering whitelist decisions and response mode.
+
+_scan_once()
+Runs one full scan cycle. This is the heart of the monitoring logic. It collects telemetry, runs all detectors, merges findings, scores processes, applies trust checks, performs actions when required, and logs results.
+
+main()
+Starts the program, initializes logging, enters loop mode if needed, and handles keyboard interruption.
+
+Why it matters:
+main.py connects all other modules. It does not do every task itself, but it controls when and how each task happens.
+
+Data it receives:
+- command-line arguments
+- configuration values
+- detector findings
+- whitelist decisions
+
+Data it produces:
+- console output
+- log entries
+- response actions
+- scan summaries
+
+Why a new reader should study this file:
+If someone wants to understand the project from end to end, main.py is the most important file in the repository.
+
+
+9. telemetry.py
+---------------
+What this file is:
+telemetry.py is the shared telemetry collection layer.
+
+What it contains:
+It collects process information using psutil and then builds a process lookup dictionary.
+
+Important functions:
+- collect_process_snapshot()
+- build_process_lookup()
+
+What collect_process_snapshot() does:
+It walks the process table and captures a selected set of fields, including:
+
+- pid
+- ppid
+- name
+- exe
+- cmdline
+- username
+- create_time
+
+It also normalizes missing values so that later detector modules can work with a consistent structure.
+
+What build_process_lookup() does:
+It converts the process list into a dictionary keyed by PID so that parent-child relationships can be checked quickly.
+
+Why it matters:
+This file improves both efficiency and consistency. Instead of asking each detector to scan the process table independently, the project captures the information once and reuses it. This avoids repeated work and keeps all detectors working from the same snapshot.
+
+
+10. detector_utils.py
+---------------------
+What this file is:
+detector_utils.py is a utility module shared by the detection modules.
+
+What it contains:
+It defines common helpers for text normalization, path normalization, command-line processing, process role checks, and parent-child analysis.
+
+Important functions:
+- normalize_text()
+- normalize_path()
+- join_cmdline()
+- process_search_space()
+- path_is_user_writable()
+- get_parent_name()
+- is_script_host()
+- is_office_spawned_script_host()
+
+What these functions are used for:
+
+normalize_text()
+Converts text into a stable lowercase form.
+
+normalize_path()
+Converts file paths into a consistent normalized path representation.
+
+join_cmdline()
+Combines command-line lists into one lowercase string for easier pattern matching.
+
+process_search_space()
+Builds a single string from process name, path, and command-line values for detector use.
+
+path_is_user_writable()
+Checks whether an executable path appears to come from a user-controlled location such as AppData, Downloads, Desktop, or Temp.
+
+get_parent_name()
+Looks up the parent process name from the process lookup map.
+
+is_script_host()
+Checks whether the process appears to be a scripting host such as PowerShell, Python, WScript, or similar.
+
+is_office_spawned_script_host()
+Checks whether a scripting process was launched by an Office application.
+
+Why it matters:
+This file removes duplication across detectors and helps make the detection code more readable. Without it, each detector would need to repeat the same normalization and helper logic.
+
+
+11. process_monitor.py
+----------------------
+What this file is:
+process_monitor.py is the detector focused on suspicious process-level behavior and execution context.
+
+What it contains:
+It examines running processes and looks for behavior such as:
+
+- suspicious keylogger-related naming
+- script hosts running from user-writable locations
+- executables running from user-writable locations
+- Office applications spawning script hosts
+- script hosts spawning certain LOLBins such as cmd.exe, regsvr32.exe, or rundll32.exe
+
+Important functions:
+- _add_finding()
+- detect_suspicious_processes()
+
+What _add_finding() does:
+It inserts a structured finding while preventing duplicate reason entries for the same process.
+
+What detect_suspicious_processes() does:
+It receives the process list and process lookup map, then applies context-based heuristic checks to each process.
+
+Input:
+- shared process snapshot
+- process lookup map
+
+Output:
+- a list of findings in structured form
+  Each finding usually includes:
+  - pid
+  - name
+  - reason
+
+Why it matters:
+This file captures one of the most useful ideas in the project: suspicious behavior is not only about what a process is called, but also where it runs from and what launched it.
+
+Why its design is useful:
+A binary in a user-writable path may be normal in some cases. PowerShell by itself may also be normal. But a script host started from an Office parent or a user-writable path becomes much more interesting. This file provides that contextual intelligence.
+
+
+12. hook_detector.py
+--------------------
+What this file is:
+hook_detector.py is the detector focused on keyboard-capture and keylogging-related indicators.
+
+What it contains:
+It searches for suspicious references in the process context, including:
+
+- keyboard hook API names
+- keyboard capture terms
+- keylogging libraries such as pynput or pyhook
+- listener-related patterns when combined with script-host behavior
+
+Important function:
+- detect_keyboard_hook_like_behavior()
+
+What the function does:
+It receives the process list and inspects the process search space. It separates high-confidence terms from lower-confidence terms. High-confidence terms immediately produce a finding. Lower-confidence terms produce a finding only when the process also looks like a script host.
+
+Why it matters:
+This is one of the most behavior-specific detectors in the project. It tries to capture clues that strongly suggest keyboard interception activity without pretending to perform low-level kernel hook inspection.
+
+Why the project uses heuristics here:
+The project is a user-mode Python monitor, not a kernel driver. Because of that, it cannot perform deep low-level hook enumeration. Instead, it uses realistic user-mode clues that are still valuable in practice.
+
+
+13. powershell_detector.py
+--------------------------
+What this file is:
+powershell_detector.py is the detector specialized for suspicious PowerShell behavior.
+
+What it contains:
+It checks PowerShell and PowerShell Core processes for patterns such as:
+
+- encoded commands
+- hidden execution
+- execution-policy bypass
+- network retrieval or in-memory execution
+- Office-spawned PowerShell
+
+Important function:
+- detect_powershell_abuse()
+
+Input:
+- shared process snapshot
+- process lookup map
+
+Output:
+- a list of PowerShell-related findings with PID, process name, and reason
+
+Why it matters:
+PowerShell is one of the most abused legitimate tools on Windows systems. Attackers often use it because it is already present on the machine and can be used for fileless or semi-fileless attacks.
+
+Why this file is important in KeySentry:
+It gives the project visibility into one of the most common abuse channels in modern Windows incidents. It also supports behavioral overrides in the whitelist system, which is important because even trusted Microsoft binaries can be used dangerously.
+
+
+14. network_monitor.py
+----------------------
+What this file is:
+network_monitor.py is the detector focused on outbound network behavior.
+
+What it contains:
+It checks established internet connections and correlates them with process information. It tracks repeated traffic on less common ports and flags user-writable executables that open external connections.
+
+Important functions:
+- _prune_connection_state()
+- _is_loopback_address()
+- detect_suspicious_connections()
+
+What each function does:
+
+_prune_connection_state()
+Removes stale or excessive tracking entries so that long-running operation stays bounded.
+
+_is_loopback_address()
+Filters out local loopback traffic such as 127.0.0.1 because that traffic is generally less useful for suspicious-external-connection analysis.
+
+detect_suspicious_connections()
+Collects current network connections, counts repeated unusual connections, associates them with processes, and returns structured findings.
+
+Why it matters:
+A keylogger or data-stealing tool often needs to send captured data somewhere. Process-only analysis can miss that communication aspect. Network monitoring adds another dimension to the risk score.
+
+Why the bounded-state design is important:
+If the monitor remembers every connection forever, memory use will continue growing. This module avoids that by pruning state.
+
+
+15. risk_engine.py
+------------------
+What this file is:
+risk_engine.py is the correlation and scoring engine of the project.
+
+What it contains:
+It stores the reason-weight table and the functions needed to merge findings and compute total risk scores by PID.
+
+Important functions:
+- score_findings()
+- _merge_findings()
+- build_findings_map()
+
+What score_findings() does:
+It converts grouped reasons into a numerical score for each process.
+
+What _merge_findings() does:
+It inserts detector output into the shared findings structure.
+
+What build_findings_map() does:
+It accepts findings from multiple detector modules and combines them by PID into one normalized map.
+
+Why it matters:
+This file is the decision bridge between "interesting signs" and "actionable suspicion." It is one of the most important modules because it makes the system more rational and more explainable.
+
+Why weighted scoring is better than a single trigger:
+Some findings are more serious than others. For example, "Encoded PowerShell command" should usually matter more than a weak contextual signal. The weight table allows the project to reflect that difference.
+
+
+16. whitelist.py
+----------------
+What this file is:
+whitelist.py is the trust evaluation module.
+
+What it contains:
+It collects process identity information and decides whether a process should be treated as trusted despite detector findings.
+
+Important functions:
+- _normalize_path()
+- _sha256_file()
+- _get_signer_subject()
+- _path_is_safe()
+- _signer_is_safe()
+- get_process_identity()
+- is_whitelisted()
+
+What these functions do:
+
+_normalize_path()
+Normalizes paths so that comparisons are safe and consistent.
+
+_sha256_file()
+Computes a file hash for optional trust matching. This function is cached because hashing can be expensive.
+
+_get_signer_subject()
+Uses PowerShell to read Authenticode signature information from a file. This function is also cached.
+
+_path_is_safe()
+Checks whether a path really belongs under trusted base locations such as Windows or Program Files.
+
+_signer_is_safe()
+Checks whether the signer name belongs to a trusted signer set.
+
+get_process_identity()
+Builds a process identity record containing the process name, executable path, file hash, and signer.
+
+is_whitelisted()
+Applies the trust policy. It allows trusted hashes and carefully validated path-plus-name or path-plus-signer combinations, but it also denies trust when certain behavioral override reasons are present.
+
+Why it matters:
+Whitelist logic is a security-critical part of the system. If this logic is too weak, attackers can evade detection by using misleading names or paths. If it is too strict, the system can create unnecessary alerts.
+
+Why the current design is stronger than a simple whitelist:
+It does not trust a process only because its name looks familiar. It also avoids unsafe path-prefix shortcuts and allows behavior-based overrides.
+
+
+17. blocker.py
+--------------
+What this file is:
+blocker.py is the response execution module.
+
+What it contains:
+It performs the action selected by the controller after a high-risk process passes the threshold and trust checks.
+
+Important functions:
+- _quarantine_binary()
+- _terminate_process()
+- block_process()
+
+What each function does:
+
+_quarantine_binary()
+Tries to move the executable into a quarantine folder. It creates the target folder if needed and retries when Windows file locking causes temporary movement failure.
+
+_terminate_process()
+Tries to terminate the process cleanly and then escalates to kill if the process does not exit within the timeout.
+
+block_process()
+This is the public action function. It checks for invalid or self-targeted PIDs, applies the selected response mode, terminates the process if needed, optionally quarantines the executable, logs the result, and returns the action status.
+
+Why it matters:
+Detection alone is not enough if the goal is endpoint protection. This file provides the actual enforcement behavior.
+
+Why the implementation is careful:
+Windows processes may keep files locked even after termination is requested. This module handles that operational detail so the entire monitor does not crash when quarantine is attempted.
+
+
+18. logger.py
+-------------
+What this file is:
+logger.py is the logging layer for the project.
+
+What it contains:
+It creates rotating loggers for general detections and for high-priority alerts.
+
+Important functions:
+- _build_logger()
+- setup_logger()
+- log_event()
+- log_alert()
+
+What each function does:
+
+_build_logger()
+Creates and configures a rotating file logger with the correct formatting and file size limits.
+
+setup_logger()
+Initializes the event and alert loggers before the monitor begins scanning.
+
+log_event()
+Writes a general event to the detection log.
+
+log_alert()
+Writes a higher-priority item to the alert log.
+
+Why it matters:
+Logging is essential in security tooling. It provides operational visibility, helps with debugging, supports demonstrations, and creates a record of what the monitor observed and how it responded.
+
+Why rotating logs are helpful:
+If logs are not rotated, they can grow indefinitely and create storage problems during long runs.
+
+
+19. keylogger_test.py
+---------------------
+What this file is:
+keylogger_test.py is a simple development helper script.
+
+What it contains:
+It contains a minimal long-running loop that was used during development to keep a test process alive.
+
+Why it matters:
+It is not a core production file, but it can still be useful during demonstrations or local experiments when a developer wants to observe how the monitor behaves with an intentionally simple test process.
+
+How to present it:
+It should be described as a lightweight local testing aid, not as part of the core detection architecture.
+
+
+20. tests/test_main.py
+----------------------
+What this file is:
+This is a unit test for controller behavior in main.py.
+
+What it checks:
+It verifies that event cache pruning works correctly based on both age and maximum size.
+
+Why it matters:
+The monitor is intended to run continuously. If event history is not managed properly, memory use can grow over time. This test protects against that kind of regression.
+
+
+21. tests/test_blocker.py
+-------------------------
+What this file is:
+This is a unit test for the response module.
+
+What it checks:
+It verifies that if quarantine fails, the system still behaves safely and does not crash.
+
+Why it matters:
+Response code often fails in real environments because the operating system may still lock the executable. This test confirms that the project handles that case gracefully.
+
+
+22. tests/test_hook_detector.py
+-------------------------------
+What this file is:
+This is a unit test for the keyboard-capture detector.
+
+What it checks:
+It confirms two important properties:
+
+1. benign processes with no suspicious keyboard-capture signals should not be flagged
+2. processes with explicit keylogging-related indicators should be flagged
+
+Why it matters:
+This test helps balance precision and recall. It guards against both under-detection and over-detection.
+
+
+23. tests/test_powershell_detector.py
+-------------------------------------
+What this file is:
+This is a unit test for the PowerShell abuse detector.
+
+What it checks:
+It verifies that the detector recognizes:
+
+- encoded commands
+- hidden execution
+- execution-policy bypass
+- Office-spawned PowerShell
+
+Why it matters:
+PowerShell behavior is one of the strongest signal groups in the project. This test helps ensure those high-value patterns remain correctly detected.
+
+
+24. tests/test_process_monitor.py
+---------------------------------
+What this file is:
+This is a unit test for process-level heuristic detection.
+
+What it checks:
+It validates scenarios such as:
+
+- Office applications spawning script hosts
+- executables running from user-writable directories
+
+Why it matters:
+These behaviors are context-dependent. This test helps confirm that the process monitor continues to focus on execution context rather than simplistic matching.
+
+
+25. tests/test_whitelist.py
+---------------------------
+What this file is:
+This is a unit test for trust and whitelist logic.
+
+What it checks:
+It verifies that:
+
+- unsafe fake path prefixes are rejected
+- name-only trust is not allowed
+- trusted binaries can still be accepted under safe conditions
+- dangerous behavioral reasons override normal trust
+
+Why it matters:
+Whitelist logic creates major risk if it is wrong. This test file protects one of the most security-sensitive areas of the project.
+
+
+How the files work together during one scan
+------------------------------------------
+The easiest way to understand the project is to follow a single scan cycle from start to finish.
+
+Step 1:
+main.py starts the scan after reading settings from config.py and creating the loggers through logger.py.
+
+Step 2:
+main.py calls telemetry.py to collect a shared snapshot of current processes and to build a lookup table by PID.
+
+Step 3:
+main.py sends that telemetry to the detector modules:
+
+- process_monitor.py
+- hook_detector.py
+- powershell_detector.py
+- network_monitor.py
+
+Step 4:
+Each detector returns structured findings. A finding usually contains:
+
+- the process ID
+- the process name
+- a reason string
+
+Step 5:
+main.py passes the detector findings to risk_engine.py.
+risk_engine.py merges all reasons by PID and computes a final score for each process.
+
+Step 6:
+For any process whose score is high enough, main.py asks whitelist.py for identity information and a trust decision.
+
+Step 7:
+If the process is still considered suspicious after the whitelist check, main.py uses blocker.py to carry out the configured action.
+
+Step 8:
+logger.py records findings, alerts, and scan summaries.
+
+Step 9:
+Tests in the tests/ directory help confirm that the most important parts of this flow continue to behave correctly after code changes.
+
+
+Important design strengths of the file structure
+------------------------------------------------
+The file structure of this project has several strengths:
+
+Separation of responsibilities:
+Each file has a focused role. Configuration, telemetry collection, detection, scoring, trust decisions, response, and logging are clearly separated.
+
+Reusability:
+Shared helpers are placed in detector_utils.py rather than duplicated.
+
+Performance awareness:
+The project collects a shared process snapshot once per scan and uses bounded caches for long-running behavior.
+
+Explainability:
+Risk reasons are explicit, weighted, and merged in a central scoring engine.
+
+Portability:
+Packaging files make the project easier to install and share.
+
+Testability:
+The important decision points have dedicated unit tests.
+
+
+What this structure teaches a new contributor
+---------------------------------------------
+A new contributor can learn several good software engineering practices from this repository:
+
+1. Configuration should be centralized.
+2. Detection logic should be broken into focused modules.
+3. Repeated system scans should be reduced when possible.
+4. Risk scoring should be explainable.
+5. Trust decisions should be conservative.
+6. Response code should be safe and fault-tolerant.
+7. Tests should protect the most sensitive logic.
+8. Documentation should exist for both users and evaluators.
+
+
+Final understanding
+-------------------
+KeySentry is not a collection of unrelated Python files. It is organized as a pipeline with clear layers.
+
+config.py defines how the system should behave.
+main.py controls the scan cycle.
+telemetry.py collects data.
+The detector modules interpret that data.
+risk_engine.py turns evidence into a score.
+whitelist.py decides whether trust should still apply.
+blocker.py carries out the selected response.
+logger.py records what happened.
+The test files verify important behaviors.
+The documentation files explain the project to users and evaluators.
+
+Because each file has a clear role, the project is easier to maintain, explain, test, and extend. That is one of the main reasons the codebase now looks much closer to a professional internship-quality prototype.

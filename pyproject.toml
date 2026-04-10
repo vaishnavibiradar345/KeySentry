@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keysentry"
+version = "0.2.0"
+description = "Windows-focused heuristic detector for suspicious keylogging and script abuse activity"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "psutil>=7.2,<8.0",
+]
+
+[project.scripts]
+keysentry = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "blocker",
+    "config",
+    "detector_utils",
+    "hook_detector",
+    "logger",
+    "main",
+    "network_monitor",
+    "powershell_detector",
+    "process_monitor",
+    "risk_engine",
+    "telemetry",
+    "whitelist",
+]
