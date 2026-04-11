@@ -117,21 +117,3 @@ py main.py
 py -m unittest discover -s tests -v
 ```
 
-## Design Notes
-
-- The tool uses a single process snapshot per scan for better efficiency.
-- File hashing and code-signing checks are cached.
-- Event history and connection state are bounded to avoid long-run memory growth.
-- Quarantine waits for process exit and tolerates file-locking failures safely.
-
-## Limitations
-
-KeySentry is a user-mode heuristic detector, not a kernel driver or enterprise EDR. It does not perform memory scanning, kernel callback inspection, or low-level hook enumeration. It is best presented as a strong defensive prototype focused on practical Windows telemetry correlation.
-
-## Suggested GitHub Repo Name
-
-`keysentry`
-
-## Resume-Friendly Summary
-
-Built a Windows-focused Python security monitor that correlates process, command-line, parent-child, and network telemetry to detect suspicious keylogging and script-abuse behavior, then score and optionally block or quarantine high-risk processes.
